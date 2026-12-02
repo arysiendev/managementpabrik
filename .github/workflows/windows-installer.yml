@@ -1,0 +1,60 @@
+name: Build Windows Installer
+
+on:
+  push:
+    branches:
+      - develop
+    paths:
+      - "app.py"
+      - "database.py"
+      - "requirements.txt"
+      - "build_windows.bat"
+      - "installer.iss"
+      - ".github/workflows/windows-installer.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-installer:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          architecture: "x64"
+
+      - name: Check Python syntax
+        run: python -m compileall -q app.py database.py
+
+      - name: Install PyInstaller
+        run: python -m pip install --upgrade pip pyinstaller
+
+      - name: Build application bundle for installer
+        run: python -m PyInstaller --noconfirm --clean --windowed --onedir --name SilikaPlantManager --distpath build/staging --workpath build/pyinstaller-work --specpath build app.py
+
+      - name: Compile installer with Inno Setup
+        shell: pwsh
+        run: |
+          $iscc = Join-Path ${env:ProgramFiles(x86)} "Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) {
+            throw "Inno Setup 6 compiler not found: $iscc"
+          }
+          New-Item -ItemType Directory -Force -Path "release" | Out-Null
+          & $iscc "installer.iss"
+          if ($LASTEXITCODE -ne 0) {
+            exit $LASTEXITCODE
+          }
+
+      - name: Upload installer artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: SilikaPlantManager-Setup
+          path: release/SilikaPlantManager-Setup.exe
+          if-no-files-found: error
+          retention-days: 30
