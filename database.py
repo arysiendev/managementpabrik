@@ -4,7 +4,7 @@ import os
 import sqlite3
 from contextlib import contextmanager
 from pathlib import Path
-from datetime import date
+from datetime import date, datetime, timedelta
 
 APP_NAME = "SilikaPlantManager"
 
@@ -52,6 +52,11 @@ def init_db():
         CREATE TABLE IF NOT EXISTS sale_payments (id INTEGER PRIMARY KEY AUTOINCREMENT, sale_id INTEGER NOT NULL, payment_date TEXT NOT NULL, amount REAL NOT NULL, method TEXT DEFAULT '', notes TEXT DEFAULT '', created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, FOREIGN KEY(sale_id) REFERENCES sales(id));
         CREATE TABLE IF NOT EXISTS expenses (id INTEGER PRIMARY KEY AUTOINCREMENT, expense_date TEXT NOT NULL, category TEXT NOT NULL, description TEXT NOT NULL, amount REAL NOT NULL, payment_method TEXT DEFAULT '', notes TEXT DEFAULT '', created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
         CREATE TABLE IF NOT EXISTS maintenance_logs (id INTEGER PRIMARY KEY AUTOINCREMENT, maintenance_date TEXT NOT NULL, asset TEXT NOT NULL, activity TEXT NOT NULL, cost REAL NOT NULL DEFAULT 0, next_due TEXT DEFAULT '', notes TEXT DEFAULT '', created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
+        CREATE TABLE IF NOT EXISTS shifts (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL UNIQUE, start_time TEXT NOT NULL, end_time TEXT NOT NULL, grace_minutes INTEGER NOT NULL DEFAULT 0 CHECK(grace_minutes >= 0), active INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
+        CREATE TABLE IF NOT EXISTS employees (id INTEGER PRIMARY KEY AUTOINCREMENT, employee_code TEXT NOT NULL UNIQUE, name TEXT NOT NULL, department TEXT DEFAULT '', position TEXT DEFAULT '', phone TEXT DEFAULT '', join_date TEXT DEFAULT '', shift_id INTEGER, active INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, FOREIGN KEY(shift_id) REFERENCES shifts(id));
+        CREATE TABLE IF NOT EXISTS attendance_records (id INTEGER PRIMARY KEY AUTOINCREMENT, employee_id INTEGER NOT NULL, attendance_date TEXT NOT NULL, shift_id INTEGER, status TEXT NOT NULL CHECK(status IN ('Hadir','Izin','Sakit','Cuti','Alpa')), check_in TEXT DEFAULT '', check_out TEXT DEFAULT '', notes TEXT DEFAULT '', created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, UNIQUE(employee_id, attendance_date), FOREIGN KEY(employee_id) REFERENCES employees(id), FOREIGN KEY(shift_id) REFERENCES shifts(id));
+        CREATE INDEX IF NOT EXISTS idx_attendance_date ON attendance_records(attendance_date);
+        CREATE INDEX IF NOT EXISTS idx_attendance_employee ON attendance_records(employee_id, attendance_date);
         CREATE INDEX IF NOT EXISTS idx_movements_item ON inventory_movements(item_type, product_id, qc_status);
         CREATE INDEX IF NOT EXISTS idx_production_date ON production_batches(production_date);
         CREATE INDEX IF NOT EXISTS idx_sales_date ON sales(sale_date);
@@ -152,3 +157,175 @@ def add_maintenance(maintenance_date, asset, activity, cost=0, next_due="", note
     if cost < 0: raise ValueError("Biaya tidak boleh negatif.")
     with session() as con:
         con.execute("INSERT INTO maintenance_logs(maintenance_date,asset,activity,cost,next_due,notes) VALUES(?,?,?,?,?,?)", (maintenance_date,asset,activity,cost,next_due,notes))
+
+
+# Attendance and employee management
+ATTENDANCE_STATUSES = ("Hadir", "Izin", "Sakit", "Cuti", "Alpa")
+
+
+def _validate_iso_date(value, label="Tanggal"):
+    try:
+        return date.fromisoformat(str(value).strip()).isoformat()
+    except (TypeError, ValueError):
+        raise ValueError(f"{label} harus menggunakan format YYYY-MM-DD.")
+
+
+def _validate_hhmm(value, label="Waktu"):
+    try:
+        datetime.strptime(str(value).strip(), "%H:%M")
+        return str(value).strip()
+    except (TypeError, ValueError):
+        raise ValueError(f"{label} harus menggunakan format HH:MM, contoh 08:00.")
+
+
+def create_shift(name, start_time, end_time, grace_minutes=0):
+    name = str(name or "").strip()
+    if not name:
+        raise ValueError("Nama shift wajib diisi.")
+    start_time = _validate_hhmm(start_time, "Jam masuk shift")
+    end_time = _validate_hhmm(end_time, "Jam pulang shift")
+    if start_time == end_time:
+        raise ValueError("Jam masuk dan pulang shift tidak boleh sama.")
+    try:
+        grace_minutes = int(grace_minutes)
+    except (TypeError, ValueError):
+        raise ValueError("Toleransi keterlambatan harus berupa angka bulat.")
+    if grace_minutes < 0 or grace_minutes > 360:
+        raise ValueError("Toleransi keterlambatan harus antara 0 sampai 360 menit.")
+    with session() as con:
+        cur = con.execute(
+            "INSERT INTO shifts(name,start_time,end_time,grace_minutes) VALUES(?,?,?,?)",
+            (name, start_time, end_time, grace_minutes),
+        )
+        return cur.lastrowid
+
+
+def add_employee(employee_code, name, department="", position="", phone="", join_date="", shift_id=None):
+    employee_code = str(employee_code or "").strip()
+    name = str(name or "").strip()
+    if not employee_code:
+        raise ValueError("NIK / kode karyawan wajib diisi.")
+    if not name:
+        raise ValueError("Nama karyawan wajib diisi.")
+    join_date = _validate_iso_date(join_date, "Tanggal masuk") if str(join_date or "").strip() else ""
+    with session() as con:
+        if shift_id in ("", None):
+            shift_id = None
+        else:
+            shift_id = int(shift_id)
+            if not con.execute("SELECT 1 FROM shifts WHERE id=? AND active=1", (shift_id,)).fetchone():
+                raise ValueError("Shift yang dipilih tidak ditemukan atau tidak aktif.")
+        cur = con.execute(
+            "INSERT INTO employees(employee_code,name,department,position,phone,join_date,shift_id) VALUES(?,?,?,?,?,?,?)",
+            (employee_code, name, str(department or "").strip(), str(position or "").strip(),
+             str(phone or "").strip(), join_date, shift_id),
+        )
+        return cur.lastrowid
+
+
+def set_employee_active(employee_id, active):
+    with session() as con:
+        cur = con.execute(
+            "UPDATE employees SET active=? WHERE id=?",
+            (1 if active else 0, int(employee_id)),
+        )
+        if cur.rowcount == 0:
+            raise ValueError("Karyawan tidak ditemukan.")
+
+
+def save_attendance(employee_id, attendance_date, status, check_in="", check_out="", notes=""):
+    attendance_date = _validate_iso_date(attendance_date)
+    status = str(status or "").strip()
+    if status not in ATTENDANCE_STATUSES:
+        raise ValueError("Status absensi tidak valid.")
+    check_in = str(check_in or "").strip()
+    check_out = str(check_out or "").strip()
+    if status == "Hadir":
+        if not check_in:
+            raise ValueError("Jam masuk wajib diisi untuk status Hadir.")
+        check_in = _validate_hhmm(check_in, "Jam masuk")
+        if check_out:
+            check_out = _validate_hhmm(check_out, "Jam pulang")
+    elif check_in or check_out:
+        raise ValueError("Jam masuk dan pulang hanya boleh diisi untuk status Hadir.")
+
+    with session() as con:
+        employee = con.execute(
+            "SELECT id,shift_id,active FROM employees WHERE id=?",
+            (int(employee_id),),
+        ).fetchone()
+        if not employee:
+            raise ValueError("Karyawan tidak ditemukan.")
+        existing = con.execute(
+            "SELECT shift_id FROM attendance_records WHERE employee_id=? AND attendance_date=?",
+            (int(employee_id), attendance_date),
+        ).fetchone()
+        if not employee["active"] and not existing:
+            raise ValueError("Karyawan nonaktif tidak dapat diberi catatan absensi baru.")
+        # Keep the shift snapshot on an existing record so historical lateness
+        # does not change when an employee is assigned to a different shift.
+        shift_id = existing["shift_id"] if existing else employee["shift_id"]
+        con.execute(
+            """INSERT INTO attendance_records
+               (employee_id,attendance_date,shift_id,status,check_in,check_out,notes)
+               VALUES(?,?,?,?,?,?,?)
+               ON CONFLICT(employee_id,attendance_date) DO UPDATE SET
+                 status=excluded.status,
+                 check_in=excluded.check_in,
+                 check_out=excluded.check_out,
+                 notes=excluded.notes,
+                 updated_at=CURRENT_TIMESTAMP""",
+            (int(employee_id), attendance_date, shift_id, status, check_in, check_out, str(notes or "").strip()),
+        )
+
+
+def attendance_report_rows(start_date, end_date):
+    start_date = _validate_iso_date(start_date, "Tanggal awal")
+    end_date = _validate_iso_date(end_date, "Tanggal akhir")
+    if end_date < start_date:
+        raise ValueError("Tanggal akhir tidak boleh lebih awal dari tanggal awal.")
+    with session() as con:
+        rows = con.execute(
+            """SELECT a.attendance_date,e.employee_code,e.name,e.department,
+                      COALESCE(s.name,'Belum diatur') AS shift_name,
+                      s.start_time,s.grace_minutes,a.check_in,a.check_out,
+                      a.status,a.notes
+               FROM attendance_records a
+               JOIN employees e ON e.id=a.employee_id
+               LEFT JOIN shifts s ON s.id=a.shift_id
+               WHERE a.attendance_date BETWEEN ? AND ?
+               ORDER BY a.attendance_date DESC,e.employee_code""",
+            (start_date, end_date),
+        ).fetchall()
+
+    result = []
+    for row in rows:
+        late_minutes = None
+        if row["check_in"] and row["start_time"]:
+            actual = datetime.strptime(row["check_in"], "%H:%M")
+            scheduled = datetime.strptime(row["start_time"], "%H:%M")
+            late_minutes = max(
+                0,
+                int((actual - scheduled).total_seconds() // 60) - int(row["grace_minutes"] or 0),
+            )
+        work_hours = None
+        if row["check_in"] and row["check_out"]:
+            started = datetime.strptime(row["check_in"], "%H:%M")
+            finished = datetime.strptime(row["check_out"], "%H:%M")
+            if finished < started:
+                finished += timedelta(days=1)
+            work_hours = round((finished - started).total_seconds() / 3600, 2)
+        result.append({
+            "date": row["attendance_date"],
+            "employee_code": row["employee_code"],
+            "name": row["name"],
+            "department": row["department"],
+            "shift": row["shift_name"],
+            "check_in": row["check_in"],
+            "check_out": row["check_out"],
+            "late_minutes": late_minutes,
+            "work_hours": work_hours,
+            "status": row["status"],
+            "notes": row["notes"],
+        })
+    return result
