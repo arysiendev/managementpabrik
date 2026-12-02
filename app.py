@@ -664,8 +664,8 @@ class SilikaApp(tk.Tk):
         p = self.pages["qc"]; self._page_title(p, "Quality Control", "Catat hasil pemeriksaan ukuran ayakan dan parameter mutu.")
         form = ttk.Frame(p); form.pack(fill="x")
         self.qc_vars = {k: tk.StringVar() for k in ("output", "date", "sieve", "moisture", "sio2", "fe2o3", "result", "notes")}; self.qc_vars["date"].set(today()); self.qc_vars["result"].set("Passed")
-        self.qc_output_combo = self._combo(form, "Batch / grade", self.qc_vars["output"], [], 36)[1]
-        self.qc_output_combo.grid(row=0, column=0, padx=5, pady=5)
+        qc_output_wrap, self.qc_output_combo = self._combo(form, "Batch / grade", self.qc_vars["output"], [], 36)
+        qc_output_wrap.grid(row=0, column=0, padx=5, pady=5)
         for i, (label, key) in enumerate([("Tanggal", "date"), ("Hasil mesh", "sieve"), ("Kadar air %", "moisture"), ("SiO2 %", "sio2"), ("Fe2O3 %", "fe2o3")], 1):
             wrap, _ = self._entry(form, label, self.qc_vars[key], 16); wrap.grid(row=0, column=i, padx=5, pady=5)
         _, result_combo = self._combo(form, "Keputusan", self.qc_vars["result"], ["Passed", "Rework", "Rejected"], 16); result_combo.master.grid(row=1, column=0, padx=5, pady=5)
