@@ -214,8 +214,11 @@ def create_shift(name, start_time, end_time, grace_minutes=0):
     if start_time == end_time:
         raise ValueError("Jam masuk dan pulang shift tidak boleh sama.")
     try:
-        grace_minutes = int(grace_minutes)
-    except (TypeError, ValueError):
+        grace_value = float(grace_minutes)
+        grace_minutes = int(grace_value)
+    except (TypeError, ValueError, OverflowError):
+        raise ValueError("Toleransi keterlambatan harus berupa angka bulat.")
+    if grace_value != grace_minutes:
         raise ValueError("Toleransi keterlambatan harus berupa angka bulat.")
     if grace_minutes < 0 or grace_minutes > 360:
         raise ValueError("Toleransi keterlambatan harus antara 0 sampai 360 menit.")
