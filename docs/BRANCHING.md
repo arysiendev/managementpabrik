@@ -10,6 +10,7 @@
 Buat branch fitur dari `develop`, dengan pola `feature/<module>`:
 
 - `feature/dashboard`
+- `feature/attendance`
 - `feature/master-data`
 - `feature/purchasing`
 - `feature/inventory`
