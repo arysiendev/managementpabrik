@@ -18,11 +18,13 @@ Aplikasi desktop Windows untuk pencatatan operasional pabrik grading/pengayakan 
 - Produksi per batch, konsumsi bahan baku, hasil per grade, yield, dan biaya langsung.
 - Quality Control dengan status Pending, Passed, Rework, dan Rejected.
 - Stok bahan baku dan produk jadi berdasarkan status QC.
-- Penjualan produk berstatus Passed, invoice satu produk per transaksi, pembayaran, dan piutang.
+- Penjualan produk berstatus Passed, invoice satu produk per transaksi, pembayaran awal, penerimaan pembayaran piutang lanjutan, dan pemantauan sisa piutang.
 - Pengeluaran operasional umum.
 - Log maintenance mesin/aset.
 - Preview dan ekspor laporan CSV.
 - Backup dan restore database.
+
+Status implementasi setiap modul dan batasannya dijelaskan pada [docs/FEATURE_STATUS.md](docs/FEATURE_STATUS.md).
 
 ## Struktur proyek
 
