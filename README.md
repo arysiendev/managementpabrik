@@ -33,7 +33,8 @@ managementpabrik/
 ├── app.py                 # Aplikasi desktop Tkinter
 ├── database.py            # Skema dan operasi SQLite
 ├── run_windows.bat        # Menjalankan aplikasi dari source
-├── build_windows.bat      # Membuat executable Windows dengan PyInstaller
+├── build_windows.bat      # Membuat installer Windows
+├── installer.iss          # Konfigurasi installer Inno Setup 6
 ├── requirements.txt       # Dependensi pengembangan/build
 ├── README.md
 └── docs/
@@ -60,9 +61,41 @@ python -m unittest discover -s tests -v
 
 GitHub Actions juga menjalankan pemeriksaan sintaks dan unit test saat ada push atau pull request ke `develop` dan `main`.
 
-## Membuat EXE Windows
+## Membuat installer Windows (distribusi pengguna)
 
-Jalankan `build_windows.bat`. Script akan memasang PyInstaller dan membangun `dist\\SilikaPlantManager.exe`. Build harus dilakukan di Windows.
+Aplikasi untuk pengguna akhir didistribusikan **hanya sebagai installer Windows** bernama `SilikaPlantManager-Setup.exe`. Tidak ada paket portable yang perlu dijalankan dari folder hasil ekstrak.
+
+### Membuat installer di komputer Windows
+
+Persyaratan build:
+- Windows 10/11 64-bit.
+- Python 3.10 atau lebih baru.
+- Inno Setup 6.
+
+Langkah:
+1. Instal Python dan aktifkan opsi **Add Python to PATH**.
+2. Instal Inno Setup 6 dari https://jrsoftware.org/isinfo.php.
+3. Jalankan `build_windows.bat`.
+4. Setelah proses berhasil, ambil installer di `release\\SilikaPlantManager-Setup.exe`.
+
+Script membangun aplikasi ke folder sementara `build\\staging`, lalu membungkusnya menjadi installer. **Jangan membagikan folder staging atau EXE di dalamnya**; bagikan file installer dari folder `release` saja.
+
+### Membuat installer melalui GitHub Actions
+
+Workflow **Build Windows Installer** berjalan otomatis saat file aplikasi/build berubah di branch `develop`, dan bisa dijalankan manual dari tab **Actions**. Setelah workflow berhasil:
+1. Buka hasil workflow terbaru.
+2. Unduh artifact `SilikaPlantManager-Setup`.
+3. Ekstrak artifact dan jalankan `SilikaPlantManager-Setup.exe`.
+
+Artifact ini berisi installer, bukan aplikasi portable.
+
+### Instalasi dan penyimpanan data
+
+- Installer memasang aplikasi ke `C:\\Program Files\\SilikaPlantManager` secara default.
+- Shortcut Start Menu dibuat saat instalasi; shortcut Desktop juga tersedia sebagai opsi instalasi.
+- Aplikasi dapat dihapus melalui **Windows Settings → Apps → Installed apps**.
+- Database tetap disimpan di `%LOCALAPPDATA%\\SilikaPlantManager\\silika_plant.db`, di luar folder instalasi. Menghapus atau memperbarui aplikasi tidak menghapus database tersebut.
+- `run_windows.bat` hanya untuk menjalankan source code saat pengembangan; bukan cara distribusi untuk pengguna akhir.
 
 ## Database dan backup
 
