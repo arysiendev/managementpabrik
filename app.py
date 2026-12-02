@@ -209,6 +209,19 @@ class SilikaApp(tk.Tk):
         if hasattr(self, "prod_product_combos"):
             for combo in self.prod_product_combos:
                 combo["values"] = values
+        invoices = con.execute(
+            """SELECT s.id,s.invoice_no,s.total-COALESCE(p.paid,0) AS balance
+               FROM sales s
+               LEFT JOIN (SELECT sale_id,SUM(amount) AS paid FROM sale_payments GROUP BY sale_id) p
+                 ON p.sale_id=s.id
+               WHERE s.total-COALESCE(p.paid,0)>0.000001
+               ORDER BY s.id DESC"""
+        ).fetchall()
+        self.sale_invoice_map = {
+            f"{r['invoice_no']} | Sisa {money(r['balance'])}": r["id"] for r in invoices
+        }
+        if hasattr(self, "payment_invoice_combo"):
+            self.payment_invoice_combo["values"] = list(self.sale_invoice_map.keys())
 
     # Attendance
     def _build_attendance(self):
@@ -459,7 +472,7 @@ class SilikaApp(tk.Tk):
         self.dashboard_cards = ttk.Frame(p)
         self.dashboard_cards.pack(fill="x")
         self.card_vars = {}
-        cards = [("production", "Produksi bulan ini", "0 ton"), ("raw", "Stok bahan baku", "0 ton"), ("finished", "Produk lolos QC", "0 ton"), ("sales", "Penjualan bulan ini", "Rp 0"), ("receivable", "Piutang berjalan", "Rp 0"), ("expenses", "Pengeluaran bulan ini", "Rp 0")]
+        cards = [("production", "Produksi bulan ini", "0 ton"), ("raw", "Stok bahan baku", "0 ton"), ("finished", "Produk lolos QC", "0 ton"), ("sales", "Penjualan bulan ini", "Rp 0"), ("receivable", "Piutang berjalan", "Rp 0"), ("expenses", "Pengeluaran bulan ini", "Rp 0"), ("attendance", "Hadir hari ini", "0 karyawan")]
         for i, (key, label, default) in enumerate(cards):
             card = ttk.Frame(self.dashboard_cards, style="Card.TFrame", padding=12)
             card.grid(row=i // 3, column=i % 3, sticky="nsew", padx=5, pady=5)
@@ -489,6 +502,30 @@ class SilikaApp(tk.Tk):
             self.card_vars["sales"].set(money(sales))
             self.card_vars["receivable"].set(money(receivable))
             self.card_vars["expenses"].set(money(expenses))
+            present_today = con.execute(
+                "SELECT COUNT(*) FROM attendance_records WHERE attendance_date=? AND status='Hadir'",
+                (date.today().isoformat(),),
+            ).fetchone()[0]
+            self.card_vars["attendance"].set(f"{present_today} karyawan")
+
+            activities = con.execute(
+                """SELECT event_date,event_type,reference,description,amount FROM (
+                       SELECT purchase_date AS event_date,'Pembelian' AS event_type,purchase_no AS reference,
+                              'Penerimaan bahan baku' AS description,total_cost AS amount FROM purchases
+                       UNION ALL
+                       SELECT production_date,'Produksi',batch_no,'Batch produksi',total_cost FROM production_batches
+                       UNION ALL
+                       SELECT sale_date,'Penjualan',invoice_no,'Invoice penjualan',total FROM sales
+                       UNION ALL
+                       SELECT expense_date,'Pengeluaran',CAST(id AS TEXT),category,amount FROM expenses
+                       UNION ALL
+                       SELECT maintenance_date,'Maintenance',CAST(id AS TEXT),asset || ': ' || activity,cost FROM maintenance_logs
+                   ) ORDER BY event_date DESC LIMIT 12"""
+            ).fetchall()
+            self._fill_tree(
+                self.dashboard_tree,
+                [(r[0], r[1], r[2], r[3], money(r[4])) for r in activities],
+            )
 
     # Master data
     def _build_master(self):
@@ -584,7 +621,7 @@ class SilikaApp(tk.Tk):
         self.production_vars["date"].set(today())
         for i, (label, key) in enumerate([("Tanggal", "date"), ("Bahan baku diproses (ton)", "raw_qty"), ("Listrik (Rp)", "electricity"), ("Tenaga kerja (Rp)", "labor"), ("Biaya lain (Rp)", "other")]):
             wrap, _ = self._entry(form, label, self.production_vars[key], 18); wrap.grid(row=0, column=i, padx=5, pady=5)
-        ttk.Label(form, text="Hasil grade / tonase / status QC awal").grid(row=1, column=0, sticky="w", padx=5, pady=(10, 2))
+        ttk.Label(form, text="Hasil grade / tonase (status QC otomatis Pending)").grid(row=1, column=0, sticky="w", padx=5, pady=(10, 2))
         self.prod_product_combos = []; self.prod_qty_vars = []; self.prod_status_vars = []
         self.prod_rows = ttk.Frame(p); self.prod_rows.pack(fill="x")
         for i in range(4):
@@ -592,7 +629,7 @@ class SilikaApp(tk.Tk):
             product_var, qty_var, status_var = tk.StringVar(), tk.StringVar(), tk.StringVar(value="Pending")
             _, combo = self._combo(row, f"Grade {i+1}", product_var, self.product_map if hasattr(self, "product_map") else [], 28)
             _, _ = self._entry(row, "Tonase", qty_var, 14)
-            _, status_combo = self._combo(row, "QC awal", status_var, ["Pending", "Passed", "Rework", "Rejected"], 14)
+            _, status_combo = self._combo(row, "Status QC", status_var, ["Pending"], 14)
             combo.pack_forget(); status_combo.pack_forget()
             combo.master.pack(side="left", padx=5); qty_var_wrap, _ = self._entry(row, "Tonase", qty_var, 14); qty_var_wrap.pack(side="left", padx=5)
             status_combo.master.pack(side="left", padx=5)
@@ -669,6 +706,23 @@ class SilikaApp(tk.Tk):
             else: wrap, _ = self._entry(form, label, self.sale_vars[key], 18)
             wrap.grid(row=i // 4, column=i % 4, padx=5, pady=5, sticky="ew")
         ttk.Button(form, text="Simpan Penjualan", style="Primary.TButton", command=self.save_sale).grid(row=2, column=0, padx=5, pady=8, sticky="w")
+        payment_frame = ttk.LabelFrame(p, text="Penerimaan pembayaran piutang", padding=8)
+        payment_frame.pack(fill="x", pady=(8, 0))
+        self.payment_vars = {k: tk.StringVar() for k in ("invoice", "date", "amount", "method", "notes")}
+        self.payment_vars["date"].set(today())
+        payment_fields = [
+            ("Invoice belum lunas", "invoice"),
+            ("Tanggal bayar", "date"),
+            ("Nominal bayar (Rp)", "amount"),
+            ("Metode", "method"),
+        ]
+        for i, (label, key) in enumerate(payment_fields):
+            if key == "invoice":
+                wrap, self.payment_invoice_combo = self._combo(payment_frame, label, self.payment_vars[key], [], 30)
+            else:
+                wrap, _ = self._entry(payment_frame, label, self.payment_vars[key], 20)
+            wrap.grid(row=0, column=i, padx=5, pady=5, sticky="ew")
+        ttk.Button(payment_frame, text="Catat Pembayaran", command=self.save_sale_payment).grid(row=0, column=4, padx=5, pady=5)
         self.sales_tree = self._tree(p, ("invoice", "date", "customer", "product", "qty", "total", "paid", "balance"), ("Invoice", "Tanggal", "Pelanggan", "Produk", "Tonase", "Total", "Dibayar", "Piutang"), 12)
 
     def save_sale(self):
@@ -678,6 +732,24 @@ class SilikaApp(tk.Tk):
             db.create_sale(v["date"].get() or today(), customer, product, num(v["qty"].get(), "Tonase"), num(v["price"].get(), "Harga"), num(v["paid"].get() or 0, "Pembayaran"), v["method"].get(), v["notes"].get())
             self.refresh_all(); messagebox.showinfo("Penjualan", "Penjualan berhasil dicatat.")
         except Exception as exc: messagebox.showerror("Gagal menyimpan", str(exc))
+
+    def save_sale_payment(self):
+        try:
+            v = self.payment_vars
+            sale_id = self.sale_invoice_map.get(v["invoice"].get())
+            if not sale_id:
+                raise ValueError("Pilih invoice yang masih memiliki piutang.")
+            db.add_sale_payment(
+                sale_id, v["date"].get(), num(v["amount"].get(), "Nominal pembayaran"),
+                v["method"].get(), v["notes"].get(),
+            )
+            v["amount"].set("")
+            v["method"].set("")
+            v["notes"].set("")
+            self.refresh_all()
+            messagebox.showinfo("Pembayaran", "Pembayaran piutang berhasil dicatat.")
+        except Exception as exc:
+            messagebox.showerror("Gagal mencatat pembayaran", str(exc))
 
     def refresh_sales(self):
         if not hasattr(self, "sales_tree"): return
