@@ -93,6 +93,8 @@ def create_purchase(purchase_date, supplier_id, vehicle, net_ton, price_per_ton,
 
 def create_production(production_date, raw_qty, outputs, electricity_cost=0, labor_cost=0, other_cost=0, notes=""):
     if raw_qty <= 0: raise ValueError("Bahan baku yang diproses harus lebih dari nol.")
+    if any(cost < 0 for cost in (electricity_cost, labor_cost, other_cost)):
+        raise ValueError("Biaya listrik, tenaga kerja, dan biaya lain tidak boleh negatif.")
     if not outputs or any(qty <= 0 for _,qty,_ in outputs): raise ValueError("Setiap hasil grade harus memiliki tonase positif.")
     output_qty = sum(qty for _,qty,_ in outputs)
     if output_qty > raw_qty + 1e-9: raise ValueError("Total output tidak boleh melebihi bahan baku yang diproses.")
