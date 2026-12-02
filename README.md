@@ -12,6 +12,7 @@ Aplikasi desktop Windows untuk pencatatan operasional pabrik grading/pengayakan 
 ## Fitur versi fondasi
 
 - Dashboard ringkasan produksi, stok, penjualan, piutang, dan pengeluaran.
+- Data karyawan, pengaturan shift, absensi harian manual, status hadir/izin/sakit/cuti/alpa, perhitungan keterlambatan dan jam kerja, serta ekspor rekap CSV.
 - Master data supplier, pelanggan, dan produk/grade.
 - Pembelian bahan baku dan penambahan stok raw material.
 - Produksi per batch, konsumsi bahan baku, hasil per grade, yield, dan biaya langsung.
@@ -45,6 +46,17 @@ managementpabrik/
 4. Jalankan `run_windows.bat`, atau jalankan `python app.py`.
 
 Tidak ada paket Python eksternal yang wajib untuk menjalankan aplikasi dari source. PyInstaller hanya diperlukan untuk membuat EXE.
+
+## Menjalankan pengujian
+
+Jalankan dari folder proyek:
+
+```bash
+python -m compileall -q app.py database.py tests
+python -m unittest discover -s tests -v
+```
+
+GitHub Actions juga menjalankan pemeriksaan sintaks dan unit test saat ada push atau pull request ke `develop` dan `main`.
 
 ## Membuat EXE Windows
 
