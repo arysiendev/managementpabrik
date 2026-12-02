@@ -69,25 +69,46 @@ Aplikasi untuk pengguna akhir didistribusikan **hanya sebagai installer Windows*
 
 Persyaratan build:
 - Windows 10/11 64-bit.
-- Python 3.10 atau lebih baru.
+- Python 3.10 atau lebih baru versi 64-bit, dengan komponen Tkinter.
 - Inno Setup 6.
 
 Langkah:
-1. Instal Python dan aktifkan opsi **Add Python to PATH**.
-2. Instal Inno Setup 6 dari https://jrsoftware.org/isinfo.php.
-3. Jalankan `build_windows.bat`.
-4. Setelah proses berhasil, ambil installer di `release\\SilikaPlantManager-Setup.exe`.
+1. Masuk ke folder repository dan pindah ke branch `develop` yang terbaru:
+   ```bat
+   git switch develop
+   git pull origin develop
+   ```
+2. Instal Python 3.10+ 64-bit dan aktifkan opsi **Add Python to PATH**.
+3. Instal Inno Setup 6 dari https://jrsoftware.org/isinfo.php.
+4. Jalankan `build_windows.bat` dengan klik dua kali atau melalui Command Prompt di folder repository.
+   - Script mendeteksi `py -3` atau `python`; Python Launcher `py` tidak wajib jika perintah `python` tersedia.
+   - Script membuat virtual environment `.venv-build`, memasang PyInstaller, menjalankan pemeriksaan sintaks dan unit test, lalu membangun installer.
+5. Setelah berhasil, ambil installer di `release\SilikaPlantManager-Setup.exe`.
 
-Script membangun aplikasi ke folder sementara `build\\staging`, lalu membungkusnya menjadi installer. **Jangan membagikan folder staging atau EXE di dalamnya**; bagikan file installer dari folder `release` saja.
+Jika Python tidak terdeteksi otomatis, tentukan lokasi executable Python sebelum menjalankan script:
+```bat
+set SPMP_PYTHON_EXE=C:\Python312\python.exe
+build_windows.bat
+```
+
+Jika Inno Setup terpasang di lokasi khusus:
+```bat
+set ISCC_EXE=C:\Tools\Inno Setup 6\ISCC.exe
+build_windows.bat
+```
+
+Script hanya membuat installer untuk distribusi. Folder `build\staging` adalah file kerja sementara dan bukan paket portable yang dibagikan.
 
 ### Membuat installer melalui GitHub Actions
 
-Workflow **Build Windows Installer** berjalan otomatis saat file aplikasi/build berubah di branch `develop`, dan bisa dijalankan manual dari tab **Actions**. Setelah workflow berhasil:
-1. Buka hasil workflow terbaru.
-2. Unduh artifact `SilikaPlantManager-Setup`.
-3. Ekstrak artifact dan jalankan `SilikaPlantManager-Setup.exe`.
+Workflow **Build Windows Installer** menggunakan `build_windows.bat` yang sama dengan build lokal, sehingga proses yang diuji di GitHub sama dengan proses di komputer Windows. Workflow berjalan otomatis saat file aplikasi, tes, atau konfigurasi build berubah di branch `develop`, dan juga dapat dijalankan manual:
+1. Buka tab **Actions** di repository.
+2. Pilih workflow **Build Windows Installer**.
+3. Klik **Run workflow** dan pilih branch `develop`.
+4. Setelah workflow berhasil, unduh artifact `SilikaPlantManager-Setup`.
+5. Ekstrak ZIP artifact, lalu jalankan `SilikaPlantManager-Setup.exe`.
 
-Artifact ini berisi installer, bukan aplikasi portable.
+Artifact berisi installer, bukan aplikasi portable.
 
 ### Instalasi dan penyimpanan data
 

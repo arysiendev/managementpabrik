@@ -8,6 +8,7 @@ on:
       - "app.py"
       - "database.py"
       - "requirements.txt"
+      - "tests/**"
       - "build_windows.bat"
       - "installer.iss"
       - ".github/workflows/windows-installer.yml"
@@ -29,27 +30,33 @@ jobs:
           python-version: "3.12"
           architecture: "x64"
 
-      - name: Check Python syntax
-        run: python -m compileall -q app.py database.py
-
-      - name: Install PyInstaller
-        run: python -m pip install --upgrade pip pyinstaller
-
-      - name: Build application bundle for installer
-        run: python -m PyInstaller --noconfirm --clean --windowed --onedir --name SilikaPlantManager --distpath build/staging --workpath build/pyinstaller-work --specpath build app.py
-
-      - name: Compile installer with Inno Setup
+      - name: Ensure Inno Setup 6 is available
         shell: pwsh
         run: |
-          $iscc = Join-Path ${env:ProgramFiles(x86)} "Inno Setup 6\ISCC.exe"
-          if (-not (Test-Path $iscc)) {
-            throw "Inno Setup 6 compiler not found: $iscc"
+          $programFiles = [Environment]::GetFolderPath('ProgramFiles')
+          $programFilesX86 = [Environment]::GetFolderPath('ProgramFilesX86')
+          $candidates = @(
+            (Join-Path $programFilesX86 'Inno Setup 6\ISCC.exe'),
+            (Join-Path $programFiles 'Inno Setup 6\ISCC.exe')
+          )
+
+          if (-not ($candidates | Where-Object { Test-Path $_ })) {
+            choco install innosetup --no-progress -y
+            if ($LASTEXITCODE -ne 0) {
+              exit $LASTEXITCODE
+            }
           }
-          New-Item -ItemType Directory -Force -Path "release" | Out-Null
-          & $iscc "installer.iss"
-          if ($LASTEXITCODE -ne 0) {
-            exit $LASTEXITCODE
+
+          $iscc = $candidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (-not $iscc) {
+            throw "Inno Setup 6 compiler was not found."
           }
+
+          "ISCC_EXE=$iscc" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - name: Build and test installer using the local build script
+        shell: cmd
+        run: build_windows.bat
 
       - name: Upload installer artifact
         uses: actions/upload-artifact@v4
