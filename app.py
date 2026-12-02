@@ -79,7 +79,7 @@ class SilikaApp(tk.Tk):
         self.notebook.pack(fill="both", expand=True, padx=16, pady=(4, 8))
         self.pages = {}
         for key, title in [
-            ("dashboard", "Dashboard"), ("master", "Master Data"), ("purchase", "Pembelian"),
+            ("dashboard", "Dashboard"), ("attendance", "Absensi"), ("master", "Master Data"), ("purchase", "Pembelian"),
             ("production", "Produksi"), ("qc", "Quality Control"), ("stock", "Stok"),
             ("sales", "Penjualan"), ("expenses", "Pengeluaran"), ("maintenance", "Maintenance"),
             ("reports", "Laporan"),
@@ -89,6 +89,7 @@ class SilikaApp(tk.Tk):
             self.pages[key] = frame
 
         self._build_dashboard()
+        self._build_attendance()
         self._build_master()
         self._build_purchase()
         self._build_production()
@@ -188,6 +189,7 @@ class SilikaApp(tk.Tk):
         self.refresh_maintenance()
         self.refresh_report_preview()
         self.refresh_combos()
+        self.refresh_attendance()
 
     def refresh_combos(self):
         with db.session() as con:
@@ -207,6 +209,248 @@ class SilikaApp(tk.Tk):
         if hasattr(self, "prod_product_combos"):
             for combo in self.prod_product_combos:
                 combo["values"] = values
+
+    # Attendance
+    def _build_attendance(self):
+        p = self.pages["attendance"]
+        self._page_title(p, "Absensi Karyawan", "Pencatatan manual oleh admin/operator, pengaturan shift, dan rekap keterlambatan.")
+        self.attendance_notebook = ttk.Notebook(p)
+        self.attendance_notebook.pack(fill="both", expand=True)
+
+        daily = ttk.Frame(self.attendance_notebook, padding=8)
+        employees = ttk.Frame(self.attendance_notebook, padding=8)
+        shifts = ttk.Frame(self.attendance_notebook, padding=8)
+        self.attendance_notebook.add(daily, text="Catat & Rekap")
+        self.attendance_notebook.add(employees, text="Data Karyawan")
+        self.attendance_notebook.add(shifts, text="Shift Kerja")
+
+        self.attendance_vars = {k: tk.StringVar() for k in ("date", "employee", "status", "check_in", "check_out", "notes")}
+        self.attendance_vars["date"].set(today())
+        self.attendance_vars["status"].set("Hadir")
+        self.attendance_shift_map = {}
+        self.attendance_employee_map = {}
+
+        form = ttk.LabelFrame(daily, text="Input absensi harian", padding=10)
+        form.pack(fill="x")
+        fields = [
+            ("Tanggal (YYYY-MM-DD)", "date"),
+            ("Karyawan", "employee"),
+            ("Status", "status"),
+            ("Jam masuk (HH:MM)", "check_in"),
+            ("Jam pulang (HH:MM)", "check_out"),
+        ]
+        for i, (label, key) in enumerate(fields):
+            if key == "employee":
+                wrap, self.attendance_employee_combo = self._combo(form, label, self.attendance_vars[key], [], 25)
+            elif key == "status":
+                wrap, _ = self._combo(form, label, self.attendance_vars[key], ["Hadir", "Izin", "Sakit", "Cuti", "Alpa"], 16)
+            else:
+                wrap, _ = self._entry(form, label, self.attendance_vars[key], 20)
+            wrap.grid(row=0, column=i, padx=5, pady=5, sticky="ew")
+        notes_wrap, _ = self._entry(form, "Catatan", self.attendance_vars["notes"], 70)
+        notes_wrap.grid(row=1, column=0, columnspan=4, padx=5, pady=5, sticky="ew")
+        ttk.Button(form, text="Simpan Absensi", style="Primary.TButton", command=self.save_attendance).grid(row=1, column=4, padx=5, pady=5, sticky="e")
+
+        filters = ttk.Frame(daily)
+        filters.pack(fill="x", pady=(12, 4))
+        self.attendance_filter_vars = {
+            "start": tk.StringVar(value=date.today().replace(day=1).isoformat()),
+            "end": tk.StringVar(value=today()),
+        }
+        wrap, _ = self._entry(filters, "Dari tanggal", self.attendance_filter_vars["start"], 14)
+        wrap.pack(side="left", padx=4)
+        wrap, _ = self._entry(filters, "Sampai tanggal", self.attendance_filter_vars["end"], 14)
+        wrap.pack(side="left", padx=4)
+        ttk.Button(filters, text="Tampilkan Rekap", command=self.refresh_attendance_report).pack(side="left", padx=5, pady=(16, 0))
+        ttk.Button(filters, text="Ekspor CSV", command=self.export_attendance).pack(side="left", padx=5, pady=(16, 0))
+        self.attendance_tree = self._tree(
+            daily,
+            ("date", "code", "name", "department", "shift", "check_in", "check_out", "late", "hours", "status"),
+            ("Tanggal", "NIK", "Nama", "Departemen", "Shift", "Masuk", "Pulang", "Terlambat", "Jam kerja", "Status"),
+            14,
+        )
+
+        self.employee_vars = {k: tk.StringVar() for k in ("code", "name", "department", "position", "phone", "join_date", "shift")}
+        self.employee_vars["join_date"].set(today())
+        employee_form = ttk.LabelFrame(employees, text="Tambah karyawan", padding=10)
+        employee_form.pack(fill="x")
+        employee_fields = [
+            ("NIK / kode", "code"), ("Nama lengkap", "name"), ("Departemen", "department"),
+            ("Jabatan", "position"), ("Telepon", "phone"), ("Tanggal masuk", "join_date"),
+        ]
+        for i, (label, key) in enumerate(employee_fields):
+            wrap, _ = self._entry(employee_form, label, self.employee_vars[key], 20)
+            wrap.grid(row=0, column=i, padx=4, pady=4, sticky="ew")
+        wrap, self.employee_shift_combo = self._combo(employee_form, "Shift default", self.employee_vars["shift"], [], 22)
+        wrap.grid(row=1, column=0, padx=4, pady=4, sticky="ew")
+        ttk.Button(employee_form, text="Tambah Karyawan", command=self.add_employee).grid(row=1, column=1, padx=4, pady=4, sticky="w")
+        ttk.Button(employee_form, text="Aktifkan / Nonaktifkan Terpilih", command=self.toggle_selected_employee).grid(row=1, column=2, padx=4, pady=4, sticky="w")
+        self.employee_tree = self._tree(
+            employees,
+            ("id", "code", "name", "department", "position", "shift", "status"),
+            ("ID", "NIK", "Nama", "Departemen", "Jabatan", "Shift", "Status"),
+            16,
+        )
+
+        self.shift_vars = {k: tk.StringVar() for k in ("name", "start", "end", "grace")}
+        self.shift_vars["grace"].set("0")
+        shift_form = ttk.LabelFrame(shifts, text="Tambah shift kerja", padding=10)
+        shift_form.pack(fill="x")
+        for i, (label, key) in enumerate([
+            ("Nama shift", "name"), ("Jam masuk (HH:MM)", "start"),
+            ("Jam pulang (HH:MM)", "end"), ("Toleransi terlambat (menit)", "grace"),
+        ]):
+            wrap, _ = self._entry(shift_form, label, self.shift_vars[key], 22)
+            wrap.grid(row=0, column=i, padx=5, pady=5, sticky="ew")
+        ttk.Button(shift_form, text="Tambah Shift", command=self.add_shift).grid(row=0, column=4, padx=5, pady=5)
+        self.shift_tree = self._tree(
+            shifts,
+            ("id", "name", "start", "end", "grace", "status"),
+            ("ID", "Nama shift", "Jam masuk", "Jam pulang", "Toleransi (menit)", "Status"),
+            16,
+        )
+
+    def add_shift(self):
+        try:
+            v = self.shift_vars
+            db.create_shift(v["name"].get(), v["start"].get(), v["end"].get(), num(v["grace"].get() or 0, "Toleransi"))
+            for key in v:
+                v[key].set("0" if key == "grace" else "")
+            self.refresh_all()
+            messagebox.showinfo("Shift kerja", "Shift berhasil ditambahkan.")
+        except Exception as exc:
+            messagebox.showerror("Gagal menyimpan shift", str(exc))
+
+    def add_employee(self):
+        try:
+            v = self.employee_vars
+            shift_id = self.attendance_shift_map.get(v["shift"].get())
+            db.add_employee(
+                v["code"].get(), v["name"].get(), v["department"].get(),
+                v["position"].get(), v["phone"].get(), v["join_date"].get(), shift_id,
+            )
+            for key in v:
+                v[key].set(today() if key == "join_date" else "")
+            self.refresh_all()
+            messagebox.showinfo("Karyawan", "Data karyawan berhasil ditambahkan.")
+        except Exception as exc:
+            messagebox.showerror("Gagal menyimpan karyawan", str(exc))
+
+    def toggle_selected_employee(self):
+        selected = self.employee_tree.selection()
+        if not selected:
+            messagebox.showwarning("Pilih karyawan", "Pilih satu karyawan pada tabel terlebih dahulu.")
+            return
+        values = self.employee_tree.item(selected[0], "values")
+        employee_id = int(values[0])
+        currently_active = values[6] == "Aktif"
+        action = "menonaktifkan" if currently_active else "mengaktifkan"
+        if not messagebox.askyesno("Konfirmasi", f"Yakin ingin {action} karyawan {values[2]}?"):
+            return
+        try:
+            db.set_employee_active(employee_id, not currently_active)
+            self.refresh_all()
+        except Exception as exc:
+            messagebox.showerror("Gagal mengubah status", str(exc))
+
+    def save_attendance(self):
+        try:
+            v = self.attendance_vars
+            employee_id = self.attendance_employee_map.get(v["employee"].get())
+            if not employee_id:
+                raise ValueError("Pilih karyawan aktif terlebih dahulu.")
+            status = v["status"].get()
+            check_in = v["check_in"].get().strip() if status == "Hadir" else ""
+            check_out = v["check_out"].get().strip() if status == "Hadir" else ""
+            db.save_attendance(employee_id, v["date"].get(), status, check_in, check_out, v["notes"].get())
+            v["check_in"].set("")
+            v["check_out"].set("")
+            v["notes"].set("")
+            self.refresh_all()
+            messagebox.showinfo("Absensi", "Catatan absensi berhasil disimpan.")
+        except Exception as exc:
+            messagebox.showerror("Gagal menyimpan absensi", str(exc))
+
+    def refresh_attendance(self):
+        if not hasattr(self, "attendance_tree"):
+            return
+        with db.session() as con:
+            shifts = con.execute("SELECT id,name,start_time,end_time,grace_minutes,active FROM shifts ORDER BY name").fetchall()
+            employees = con.execute(
+                """SELECT e.id,e.employee_code,e.name,e.department,e.position,e.active,
+                          COALESCE(s.name,'-') AS shift_name
+                   FROM employees e LEFT JOIN shifts s ON s.id=e.shift_id
+                   ORDER BY e.employee_code"""
+            ).fetchall()
+        self.attendance_shift_map = {
+            f"{r['name']} | {r['start_time']}-{r['end_time']}": r["id"]
+            for r in shifts if r["active"]
+        }
+        self.attendance_employee_map = {
+            f"{r['employee_code']} | {r['name']}": r["id"]
+            for r in employees if r["active"]
+        }
+        self.attendance_employee_combo["values"] = list(self.attendance_employee_map.keys())
+        self.employee_shift_combo["values"] = [""] + list(self.attendance_shift_map.keys())
+
+        self._fill_tree(
+            self.employee_tree,
+            [(r["id"], r["employee_code"], r["name"], r["department"], r["position"],
+              r["shift_name"], "Aktif" if r["active"] else "Nonaktif") for r in employees],
+        )
+        self._fill_tree(
+            self.shift_tree,
+            [(r["id"], r["name"], r["start_time"], r["end_time"], r["grace_minutes"],
+              "Aktif" if r["active"] else "Nonaktif") for r in shifts],
+        )
+        self.refresh_attendance_report()
+
+    def refresh_attendance_report(self):
+        if not hasattr(self, "attendance_tree"):
+            return
+        try:
+            start = self.attendance_filter_vars["start"].get()
+            end = self.attendance_filter_vars["end"].get()
+            rows = db.attendance_report_rows(start, end)
+            data = []
+            for row in rows:
+                late = "-" if row["late_minutes"] is None else f"{row['late_minutes']} menit"
+                hours = "-" if row["work_hours"] is None else f"{row['work_hours']:.2f}"
+                data.append((
+                    row["date"], row["employee_code"], row["name"], row["department"],
+                    row["shift"], row["check_in"] or "-", row["check_out"] or "-",
+                    late, hours, row["status"],
+                ))
+            self._fill_tree(self.attendance_tree, data)
+        except Exception as exc:
+            messagebox.showerror("Gagal menampilkan rekap absensi", str(exc))
+
+    def export_attendance(self):
+        try:
+            start = self.attendance_filter_vars["start"].get()
+            end = self.attendance_filter_vars["end"].get()
+            rows = db.attendance_report_rows(start, end)
+            path = filedialog.asksaveasfilename(
+                defaultextension=".csv",
+                filetypes=[("CSV", "*.csv")],
+                initialfile=f"rekap_absensi_{start}_{end}.csv",
+            )
+            if not path:
+                return
+            headers = ("Tanggal", "NIK", "Nama", "Departemen", "Shift", "Masuk", "Pulang",
+                       "Terlambat (menit)", "Jam kerja", "Status", "Catatan")
+            with open(path, "w", newline="", encoding="utf-8-sig") as f:
+                writer = csv.writer(f, delimiter=";")
+                writer.writerow(headers)
+                for row in rows:
+                    writer.writerow((
+                        row["date"], row["employee_code"], row["name"], row["department"],
+                        row["shift"], row["check_in"], row["check_out"], row["late_minutes"],
+                        row["work_hours"], row["status"], row["notes"],
+                    ))
+            messagebox.showinfo("Ekspor absensi", "Rekap absensi berhasil diekspor.")
+        except Exception as exc:
+            messagebox.showerror("Ekspor absensi gagal", str(exc))
 
     # Dashboard
     def _build_dashboard(self):
