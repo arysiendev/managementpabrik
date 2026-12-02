@@ -107,7 +107,9 @@ def create_production(production_date, raw_qty, outputs, electricity_cost=0, lab
         cur = con.execute("INSERT INTO production_batches(batch_no,production_date,raw_qty,raw_unit_cost,raw_cost,electricity_cost,labor_cost,other_cost,total_cost,output_qty,yield_pct,notes) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)", (batch_no,production_date,raw_qty,raw_unit_cost,raw_cost,electricity_cost,labor_cost,other_cost,total_cost,output_qty,output_qty/raw_qty*100,notes))
         batch_id = cur.lastrowid
         con.execute("INSERT INTO inventory_movements(movement_date,item_type,qty_out,unit_cost,ref_type,ref_id,note) VALUES(?,'RAW',?,?, 'PRODUCTION',?,?)", (production_date,raw_qty,raw_unit_cost,batch_id,batch_no))
-        for product_id, qty, status in outputs:
+        for product_id, qty, _initial_status in outputs:
+            # Every production output must pass the QC workflow before it can be sold.
+            status = "Pending"
             out = con.execute("INSERT INTO production_outputs(batch_id,product_id,qty,unit_cost,qc_status) VALUES(?,?,?,?,?)", (batch_id,product_id,qty,unit_cost,status))
             con.execute("INSERT INTO inventory_movements(movement_date,item_type,product_id,qc_status,qty_in,unit_cost,ref_type,ref_id,note) VALUES(?,'FG',?,?,?,?,?,?,?)", (production_date,product_id,status,qty,unit_cost,"PRODUCTION",out.lastrowid,batch_no))
     return batch_no
@@ -145,6 +147,31 @@ def create_sale(sale_date, customer_id, product_id, qty, unit_price, paid=0, met
         if paid:
             con.execute("INSERT INTO sale_payments(sale_id,payment_date,amount,method) VALUES(?,?,?,?)", (cur.lastrowid,sale_date,paid,method))
     return invoice
+
+
+def add_sale_payment(sale_id, payment_date, amount, method="", notes=""):
+    payment_date = _validate_iso_date(payment_date, "Tanggal pembayaran")
+    try:
+        amount = float(amount)
+    except (TypeError, ValueError):
+        raise ValueError("Nominal pembayaran harus berupa angka.")
+    if amount <= 0:
+        raise ValueError("Nominal pembayaran harus lebih besar dari nol.")
+    with session() as con:
+        sale = con.execute("SELECT total FROM sales WHERE id=?", (int(sale_id),)).fetchone()
+        if not sale:
+            raise ValueError("Invoice penjualan tidak ditemukan.")
+        paid = con.execute(
+            "SELECT COALESCE(SUM(amount),0) FROM sale_payments WHERE sale_id=?",
+            (int(sale_id),),
+        ).fetchone()[0]
+        balance = float(sale["total"]) - float(paid or 0)
+        if amount > balance + 1e-9:
+            raise ValueError(f"Pembayaran melebihi sisa piutang {balance:.2f}.")
+        con.execute(
+            "INSERT INTO sale_payments(sale_id,payment_date,amount,method,notes) VALUES(?,?,?,?,?)",
+            (int(sale_id), payment_date, amount, str(method or "").strip(), str(notes or "").strip()),
+        )
 
 
 def add_expense(expense_date, category, description, amount, payment_method="", notes=""):
