@@ -171,7 +171,12 @@ class SilikaApp(tk.Tk):
             if integrity != "ok":
                 raise ValueError("File database tidak lolos pemeriksaan integritas.")
             db.DATA_DIR.mkdir(parents=True, exist_ok=True)
+            # Remove stale SQLite sidecar files before replacing the database.
+            Path(str(db.DB_PATH) + "-wal").unlink(missing_ok=True)
+            Path(str(db.DB_PATH) + "-shm").unlink(missing_ok=True)
             shutil.copy2(source, db.DB_PATH)
+            # Apply CREATE TABLE IF NOT EXISTS upgrades for backups from older versions.
+            db.init_db()
             self.refresh_all()
             messagebox.showinfo("Restore", "Database berhasil dipulihkan.")
         except Exception as exc:
