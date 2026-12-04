@@ -201,6 +201,14 @@ class SilikaApp(tk.Tk):
             suppliers = con.execute("SELECT id,name FROM suppliers ORDER BY name").fetchall()
             customers = con.execute("SELECT id,name FROM customers ORDER BY name").fetchall()
             products = con.execute("SELECT id,code,name FROM products WHERE active=1 ORDER BY code").fetchall()
+            invoices = con.execute(
+                """SELECT s.id,s.invoice_no,s.total-COALESCE(p.paid,0) AS balance
+                   FROM sales s
+                   LEFT JOIN (SELECT sale_id,SUM(amount) AS paid FROM sale_payments GROUP BY sale_id) p
+                     ON p.sale_id=s.id
+                   WHERE s.total-COALESCE(p.paid,0)>0.000001
+                   ORDER BY s.id DESC"""
+            ).fetchall()
         self.supplier_map = {f"{r['id']} | {r['name']}": r['id'] for r in suppliers}
         self.customer_map = {f"{r['id']} | {r['name']}": r['id'] for r in customers}
         self.product_map = {f"{r['code']} | {r['name']}": r['id'] for r in products}
@@ -214,14 +222,6 @@ class SilikaApp(tk.Tk):
         if hasattr(self, "prod_product_combos"):
             for combo in self.prod_product_combos:
                 combo["values"] = values
-        invoices = con.execute(
-            """SELECT s.id,s.invoice_no,s.total-COALESCE(p.paid,0) AS balance
-               FROM sales s
-               LEFT JOIN (SELECT sale_id,SUM(amount) AS paid FROM sale_payments GROUP BY sale_id) p
-                 ON p.sale_id=s.id
-               WHERE s.total-COALESCE(p.paid,0)>0.000001
-               ORDER BY s.id DESC"""
-        ).fetchall()
         self.sale_invoice_map = {
             f"{r['invoice_no']} | Sisa {money(r['balance'])}": r["id"] for r in invoices
         }

@@ -109,12 +109,12 @@ echo BUILD BERHASIL.
 echo Installer tersedia di:
 echo %CD%\release\SilikaPlantManager-Setup.exe
 echo Bagikan file installer tersebut saja, bukan folder build\staging.
-if /i "%CI%"=="true" exit /b 0
+if /i "%SPMP_CI%"=="true" exit /b 0
 pause
 exit /b 0
 
 :build_failed
 echo.
 echo BUILD INSTALLER GAGAL. Periksa pesan error di atas.
-if /i not "%CI%"=="true" pause
+if /i not "%SPMP_CI%"=="true" pause
 exit /b 1

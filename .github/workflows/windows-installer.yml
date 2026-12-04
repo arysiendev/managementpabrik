@@ -56,6 +56,8 @@ jobs:
 
       - name: Build and test installer using the local build script
         shell: cmd
+        env:
+          SPMP_CI: "true"
         run: build_windows.bat
 
       - name: Upload installer artifact
